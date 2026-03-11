@@ -1,0 +1,16 @@
+```
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+chroma_db/
+
+# Environment variables
+.env
+
+# Node
+frontend/node_modules/
+
+# Mac
+.DS_Store
