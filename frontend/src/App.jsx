@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 
-const BASE_URL = "http://localhost:8000";
+const BASE_URL = "http://127.0.0.1:8000";
+
 
 function TerminalSpinner() {
   const [frame, setFrame] = useState(0);
@@ -13,6 +14,13 @@ function TerminalSpinner() {
 }
 
 export default function App() {
+  const [token, setToken] = useState("");
+  const [userRole, setUserRole] = useState("");
+  const [currentUser, setCurrentUser] = useState("");
+  const [usernameInput, setUsernameInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authError, setAuthError] = useState("");
+
   const [folderPath, setFolderPath] = useState("");
   const [question, setQuestion] = useState("");
   const [status, setStatus] = useState("");
@@ -30,6 +38,38 @@ export default function App() {
       answerRef.current.scrollIntoView({ behavior: "smooth" });
     }
   }, [activeIndex]);
+
+  const handleLogin = async (e) => {
+    if (e) e.preventDefault();
+    setAuthError("");
+    try {
+      const res = await fetch(`${BASE_URL}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: usernameInput, password: passwordInput }),
+      });
+      const data = await res.json();
+      if (res.ok && data.access_token) {
+        setToken(data.access_token);
+        setUserRole(data.role);
+        setCurrentUser(usernameInput);
+        setUsernameInput("");
+        setPasswordInput("");
+      } else {
+        setAuthError(data.detail || "Login failed");
+      }
+    } catch {
+      setAuthError("Could not connect to backend server");
+    }
+  };
+
+  const handleLogout = () => {
+    setToken("");
+    setUserRole("");
+    setCurrentUser("");
+    setHistory([]);
+    setActiveIndex(null);
+  };
 
   const handleIngest = async () => {
     if (!folderPath.trim()) return;
@@ -62,14 +102,21 @@ export default function App() {
     try {
       const res = await fetch(`${BASE_URL}/query`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
         body: JSON.stringify({ question }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || "Query unauthorized");
+      }
       const newItem = {
         question,
         answer: data.answer || data.error || "No response",
         sources: data.sources || [],
+        role: data.user_role
       };
       setHistory((prev) => {
         const updated = [...prev, newItem];
@@ -77,8 +124,8 @@ export default function App() {
         return updated;
       });
       setQuestion("");
-    } catch {
-      const newItem = { question, answer: "✗ Could not connect to backend", sources: [] };
+    } catch (err) {
+      const newItem = { question, answer: `✗ ${err.message || "Could not connect to backend"}`, sources: [] };
       setHistory((prev) => {
         const updated = [...prev, newItem];
         setActiveIndex(updated.length - 1);
@@ -94,6 +141,56 @@ export default function App() {
       handleQuery();
     }
   };
+
+  if (!token) {
+    return (
+      <div style={styles.authContainer}>
+        <div style={styles.authCard}>
+          <div style={styles.authHeader}>
+            <span style={{ color: "#4ec9b0", fontSize: 24, marginRight: 8 }}>⬡</span>
+            <span style={{ fontSize: 20, fontWeight: "bold" }}>AI Codebase Explainer</span>
+          </div>
+          <div style={styles.authSub}>Please authenticate to access the RAG pipeline</div>
+
+          <form onSubmit={handleLogin} style={styles.authForm}>
+            <div style={styles.fieldGroup}>
+              <label style={styles.label}>Username</label>
+              <input
+                style={styles.authInput}
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="admin_user or emp_user"
+                required
+              />
+            </div>
+            <div style={styles.fieldGroup}>
+              <label style={styles.label}>Password</label>
+              <input
+                type="password"
+                style={styles.authInput}
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="adminpassword or emppassword"
+                required
+              />
+            </div>
+
+            {authError && <div style={styles.errorText}>{authError}</div>}
+
+            <button type="submit" style={styles.loginBtn}>
+              Sign In →
+            </button>
+          </form>
+
+          <div style={styles.demoCredentials}>
+            <div style={{ fontWeight: "bold", marginBottom: 4, color: "#888" }}>Demo Credentials:</div>
+            <div>👑 <b>Admin:</b> admin_user / adminpassword</div>
+            <div>👤 <b>Employee:</b> emp_user / emppassword</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={styles.root}>
@@ -139,6 +236,10 @@ export default function App() {
             codebase-explainer
             <span style={{ marginLeft: 8, color: "#555" }}>×</span>
           </div>
+          <div style={styles.userBadge}>
+            <span>👤 {currentUser} ({userRole.toUpperCase()})</span>
+            <button onClick={handleLogout} style={styles.logoutBtn}>Logout</button>
+          </div>
         </div>
 
         <div style={styles.content}>
@@ -147,7 +248,7 @@ export default function App() {
             <div style={styles.headerTitle}>
               <span style={styles.accent}>AI</span> Codebase Explainer
             </div>
-            <div style={styles.headerSub}>Point it at any codebase. Ask anything.</div>
+            <div style={styles.headerSub}>Role-Based Access Control Enabled ({userRole.toUpperCase()})</div>
           </div>
 
           {/* Ingest panel */}
@@ -189,7 +290,7 @@ export default function App() {
           <div style={{ ...styles.panel, opacity: ingested ? 1 : 0.4, transition: "opacity 0.3s" }}>
             <div style={styles.panelLabel}>
               <span style={{ ...styles.labelDot, background: "#569cd6" }} />
-              TERMINAL — Ask a question
+              TERMINAL — Ask a question ({userRole === "admin" ? "🔓 Unrestricted Access" : "🔒 Filtered Access"})
             </div>
             <div style={styles.inputRow}>
               <div style={styles.inputWrapper}>
@@ -246,7 +347,7 @@ export default function App() {
         {/* Status bar */}
         <div style={styles.statusBarBottom}>
           <span style={{ color: "#4ec9b0" }}>⬡ RAG Pipeline</span>
-          <span>sentence-transformers + chromadb + groq</span>
+          <span>Role: <b>{userRole.toUpperCase()}</b></span>
           <span style={{ marginLeft: "auto" }}>
             {history.length > 0 ? `${history.length} question${history.length > 1 ? "s" : ""} · ` : ""}
           </span>
@@ -256,6 +357,7 @@ export default function App() {
     </div>
   );
 }
+
 
 const styles = {
   root: {
@@ -510,4 +612,100 @@ const styles = {
     alignItems: "center",
     flexShrink: 0,
   },
+  userBadge: {
+    marginLeft: "auto",
+    display: "flex",
+    alignItems: "center",
+    gap: 12,
+    paddingRight: 16,
+    fontSize: 12,
+    color: "#4ec9b0",
+  },
+  logoutBtn: {
+    background: "#3c3c3c",
+    color: "#ccc",
+    border: "1px solid #555",
+    borderRadius: 3,
+    padding: "2px 8px",
+    fontSize: 11,
+    cursor: "pointer",
+    fontFamily: "inherit",
+  },
+  authContainer: {
+    display: "flex",
+    height: "100vh",
+    width: "100vw",
+    background: "#181825",
+    color: "#cdd6f4",
+    alignItems: "center",
+    justifyContent: "center",
+    fontFamily: "'Cascadia Code', 'Fira Code', 'Consolas', monospace",
+  },
+  authCard: {
+    width: 380,
+    background: "#1e1e2e",
+    border: "1px solid #45475a",
+    borderRadius: 8,
+    padding: 32,
+    boxShadow: "0 8px 24px rgba(0,0,0,0.5)",
+  },
+  authHeader: {
+    display: "flex",
+    alignItems: "center",
+    marginBottom: 6,
+  },
+  authSub: {
+    fontSize: 12,
+    color: "#a6adc8",
+    marginBottom: 24,
+  },
+  authForm: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 16,
+  },
+  fieldGroup: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+  },
+  label: {
+    fontSize: 12,
+    color: "#89b4fa",
+  },
+  authInput: {
+    background: "#11111b",
+    border: "1px solid #45475a",
+    borderRadius: 4,
+    color: "#cdd6f4",
+    padding: "10px 12px",
+    fontSize: 13,
+    fontFamily: "inherit",
+    outline: "none",
+  },
+  errorText: {
+    color: "#f38ba8",
+    fontSize: 12,
+  },
+  loginBtn: {
+    background: "#a6e3a1",
+    color: "#11111b",
+    fontWeight: "bold",
+    border: "none",
+    borderRadius: 4,
+    padding: 12,
+    fontSize: 13,
+    cursor: "pointer",
+    marginTop: 8,
+    fontFamily: "inherit",
+  },
+  demoCredentials: {
+    marginTop: 24,
+    paddingTop: 16,
+    borderTop: "1px solid #313244",
+    fontSize: 12,
+    color: "#bac2de",
+    lineHeight: 1.6,
+  },
 };
+
