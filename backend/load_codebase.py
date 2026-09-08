@@ -51,24 +51,40 @@ def store_in_chromadb(chunks):
     collection = client.get_or_create_collection(name="codebase")
     documents = [i["Content"] for i in chunks]
     ids=["chunk_"+str(i) for i in range(len(chunks))]
-    metadatas = [{"path": i["Path"]} for i in chunks]
+    metadatas = []
+    for i in chunks:
+        path_lower = i["Path"].lower()
+        is_admin_only = "config" in path_lower or "secrets_handling" in path_lower or "admin" in path_lower
+        metadatas.append({"path": i["Path"], "admin_only": is_admin_only})
     embeddings = [i["Embedding"] for i in chunks]
     collection.add(ids=ids,embeddings=embeddings,documents=documents,metadatas=metadatas)
     return collection
 
 from groq import Groq
 
-def query_codebase(question, collection):
+def query_codebase(question, collection, role: str = "employee"):
     model = SentenceTransformer('all-MiniLM-L6-v2')
     vector = model.encode(question).tolist()
     
-    query = collection.query(query_embeddings=[vector], n_results=10)
+    where_filter = None if role == "admin" else {"admin_only": False}
+    query = collection.query(query_embeddings=[vector], n_results=10, where=where_filter)
     query_results = query["documents"][0]
     source_files = list(set([m["path"] for m in query["metadatas"][0]]))  # unique file paths
     
-    client = Groq(api_key=os.environ["GROQ_API_KEY"])
+    api_key = os.environ.get("GROQ_API_KEY", "")
+    if not api_key:
+        return {"answer": "GROQ_API_KEY is missing from environment. Please set GROQ_API_KEY to query.", "sources": source_files}
+        
+    client = Groq(api_key=api_key)
     response = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
+        model="openai/gpt-oss-20b",
         messages=[{"role": "user", "content": f"Here is some code: {query_results}. Question: {question}. Answer:"}]
     )
     return {"answer": response.choices[0].message.content, "sources": source_files}
+
+
+
+
+
+
+
